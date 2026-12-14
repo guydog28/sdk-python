@@ -8,6 +8,7 @@ import pytest
 from ezclassify_rest_client import RequestTimeoutError, _response_cache
 
 JOIN = 2.0
+OPERATION = "scheme/validate"
 
 
 def test_pending_call_stays_shared_even_after_ttl_elapses(monkeypatch):
@@ -25,10 +26,12 @@ def test_pending_call_stays_shared_even_after_ttl_elapses(monkeypatch):
         return "answer"
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(cache.get, "same", 0.1, load, JOIN)
+        first = executor.submit(cache.get, "same", 0.1, load, JOIN, operation=OPERATION)
         assert started.wait(2)
         clock[0] += 1.0
-        second = executor.submit(cache.get, "same", 0.1, load, JOIN)
+        second = executor.submit(
+            cache.get, "same", 0.1, load, JOIN, operation=OPERATION
+        )
         timer = Timer(0.05, release.set)
         timer.start()
         assert first.result(timeout=2) == "answer"
@@ -36,7 +39,7 @@ def test_pending_call_stays_shared_even_after_ttl_elapses(monkeypatch):
         timer.join()
     assert calls[0] == 1
     clock[0] += 0.05
-    assert cache.get("same", 0.1, load, JOIN) == "answer"
+    assert cache.get("same", 0.1, load, JOIN, operation=OPERATION) == "answer"
     assert calls[0] == 1
 
 
@@ -51,11 +54,11 @@ def test_expiry_starts_after_success(monkeypatch):
         clock[0] += 20.0
         return calls[0]
 
-    assert cache.get("same", 10.0, load, JOIN) == 1
+    assert cache.get("same", 10.0, load, JOIN, operation=OPERATION) == 1
     clock[0] += 9.0
-    assert cache.get("same", 10.0, load, JOIN) == 1
+    assert cache.get("same", 10.0, load, JOIN, operation=OPERATION) == 1
     clock[0] += 2.0
-    assert cache.get("same", 10.0, load, JOIN) == 2
+    assert cache.get("same", 10.0, load, JOIN, operation=OPERATION) == 2
     assert calls[0] == 2
 
 
@@ -70,8 +73,8 @@ def test_failure_is_not_cached():
         return "recovered"
 
     with pytest.raises(ValueError, match="bad response"):
-        cache.get("same", 60.0, load, JOIN)
-    assert cache.get("same", 60.0, load, JOIN) == "recovered"
+        cache.get("same", 60.0, load, JOIN, operation=OPERATION)
+    assert cache.get("same", 60.0, load, JOIN, operation=OPERATION) == "recovered"
     assert calls[0] == 2
 
 
@@ -83,11 +86,11 @@ def test_lru_bounds_distinct_typeahead_keys():
         calls[0] += 1
         return calls[0]
 
-    assert cache.get("a", float("inf"), load, JOIN) == 1
-    assert cache.get("b", float("inf"), load, JOIN) == 2
-    assert cache.get("a", float("inf"), load, JOIN) == 1
-    assert cache.get("c", float("inf"), load, JOIN) == 3
-    assert cache.get("b", float("inf"), load, JOIN) == 4
+    assert cache.get("a", float("inf"), load, JOIN, operation=OPERATION) == 1
+    assert cache.get("b", float("inf"), load, JOIN, operation=OPERATION) == 2
+    assert cache.get("a", float("inf"), load, JOIN, operation=OPERATION) == 1
+    assert cache.get("c", float("inf"), load, JOIN, operation=OPERATION) == 3
+    assert cache.get("b", float("inf"), load, JOIN, operation=OPERATION) == 4
 
 
 def test_waiting_counts_callers_joined_to_a_pending_entry():
@@ -101,11 +104,14 @@ def test_waiting_counts_callers_joined_to_a_pending_entry():
         return "answer"
 
     with ThreadPoolExecutor(max_workers=3) as executor:
-        owner = executor.submit(cache.get, "same", 60.0, load, JOIN)
+        owner = executor.submit(
+            cache.get, "same", 60.0, load, JOIN, operation=OPERATION
+        )
         assert started.wait(2)
         assert cache.waiting() == 0
         joined = [
-            executor.submit(cache.get, "same", 60.0, load, JOIN) for _ in range(2)
+            executor.submit(cache.get, "same", 60.0, load, JOIN, operation=OPERATION)
+            for _ in range(2)
         ]
         deadline = Timer(2, release.set)
         deadline.start()
@@ -117,7 +123,7 @@ def test_waiting_counts_callers_joined_to_a_pending_entry():
         assert [f.result(timeout=2) for f in [owner, *joined]] == ["answer"] * 3
     assert cache.waiting() == 0
     # A hit on a settled entry never waits, so it is not counted either.
-    assert cache.get("same", 60.0, load, JOIN) == "answer"
+    assert cache.get("same", 60.0, load, JOIN, operation=OPERATION) == "answer"
     assert cache.waiting() == 0
 
 
@@ -132,12 +138,12 @@ def test_a_cached_read_in_flight_across_a_clear_answers_but_is_not_kept():
         return "old"
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(cache.get, "k", 60.0, slow, JOIN)
+        pending = executor.submit(cache.get, "k", 60.0, slow, JOIN, operation=OPERATION)
         assert started.wait(2)
         cache.clear()
         release.set()
         assert pending.result(timeout=2) == "old"
-    assert cache.get("k", 60.0, lambda _t: "new", JOIN) == "new"
+    assert cache.get("k", 60.0, lambda _t: "new", JOIN, operation=OPERATION) == "new"
 
 
 def test_a_clear_adopts_the_read_that_reported_it_and_only_that_read():
@@ -163,16 +169,21 @@ def test_a_clear_adopts_the_read_that_reported_it_and_only_that_read():
         return "newer"
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(cache.get, "k", 60.0, reporter, JOIN)
+        first = executor.submit(
+            cache.get, "k", 60.0, reporter, JOIN, operation=OPERATION
+        )
         assert reporter_started.wait(2)
         cache.clear()
-        second = executor.submit(cache.get, "k", 60.0, newer, JOIN)
+        second = executor.submit(cache.get, "k", 60.0, newer, JOIN, operation=OPERATION)
         assert newer_started.wait(2)
         release_reporter.set()
         assert first.result(timeout=2) == "reporter"
         release_newer.set()
         assert second.result(timeout=2) == "newer"
-    assert cache.get("k", 60.0, lambda _t: "fresh", JOIN) == "reporter"
+    assert (
+        cache.get("k", 60.0, lambda _t: "fresh", JOIN, operation=OPERATION)
+        == "reporter"
+    )
 
 
 def test_a_caller_joining_a_cached_read_waits_no_longer_than_its_bound():
@@ -186,10 +197,10 @@ def test_a_caller_joining_a_cached_read_waits_no_longer_than_its_bound():
         return "late"
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        owner = executor.submit(cache.get, "k", 60.0, stuck, JOIN)
+        owner = executor.submit(cache.get, "k", 60.0, stuck, JOIN, operation=OPERATION)
         assert started.wait(2)
         with pytest.raises(RequestTimeoutError):
-            cache.get("k", 60.0, stuck, 0.05)
+            cache.get("k", 60.0, stuck, 0.05, operation=OPERATION)
         release.set()
         assert owner.result(timeout=2) == "late"
 
@@ -202,10 +213,10 @@ def test_a_held_read_is_shared_and_kept_until_dropped():
         calls[0] += 1
         return calls[0]
 
-    assert held.get("k", load, JOIN) == 1
-    assert held.get("k", load, JOIN) == 1
+    assert held.get("k", load, JOIN, operation=OPERATION) == 1
+    assert held.get("k", load, JOIN, operation=OPERATION) == 1
     held.drop()
-    assert held.get("k", load, JOIN) == 2
+    assert held.get("k", load, JOIN, operation=OPERATION) == 2
 
 
 def test_a_held_read_in_flight_when_dropped_answers_but_is_not_kept():
@@ -221,12 +232,12 @@ def test_a_held_read_in_flight_when_dropped_answers_but_is_not_kept():
         return "old"
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(held.get, "k", slow, JOIN)
+        pending = executor.submit(held.get, "k", slow, JOIN, operation=OPERATION)
         assert started.wait(2)
         held.drop()
         release.set()
         assert pending.result(timeout=2) == "old"
-    assert held.get("k", lambda _t: "new", JOIN) == "new"
+    assert held.get("k", lambda _t: "new", JOIN, operation=OPERATION) == "new"
     assert calls[0] == 1
 
 
@@ -237,8 +248,8 @@ def test_a_held_read_that_reports_the_drop_is_held_in_the_new_generation():
         held.drop(adopt=ticket)
         return "reporter"
 
-    assert held.get("k", reporter, JOIN) == "reporter"
-    assert held.get("k", lambda _t: "again", JOIN) == "reporter"
+    assert held.get("k", reporter, JOIN, operation=OPERATION) == "reporter"
+    assert held.get("k", lambda _t: "again", JOIN, operation=OPERATION) == "reporter"
 
 
 def test_concurrent_first_held_reads_share_one_load():
@@ -254,9 +265,12 @@ def test_concurrent_first_held_reads_share_one_load():
         return "answer"
 
     with ThreadPoolExecutor(max_workers=3) as executor:
-        owner = executor.submit(held.get, "k", load, JOIN)
+        owner = executor.submit(held.get, "k", load, JOIN, operation=OPERATION)
         assert started.wait(2)
-        joined = [executor.submit(held.get, "k", load, JOIN) for _ in range(2)]
+        joined = [
+            executor.submit(held.get, "k", load, JOIN, operation=OPERATION)
+            for _ in range(2)
+        ]
         deadline = Timer(2, release.set)
         deadline.start()
         while held.waiting() < 2 and not release.is_set():
@@ -280,10 +294,12 @@ def test_a_caller_joining_a_held_read_waits_no_longer_than_its_bound():
         return "late"
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        owner = executor.submit(held.get, "k", stuck, JOIN)
+        owner = executor.submit(held.get, "k", stuck, JOIN, operation=OPERATION)
         assert started.wait(2)
-        with pytest.raises(RequestTimeoutError):
-            held.get("k", stuck, 0.05)
+        with pytest.raises(
+            RequestTimeoutError, match=rf"of {OPERATION} did not finish within 0\.05s$"
+        ):
+            held.get("k", stuck, 0.05, operation=OPERATION)
         release.set()
         assert owner.result(timeout=2) == "late"
 
@@ -295,5 +311,5 @@ def test_a_failed_held_read_is_not_kept():
         raise RuntimeError("refused")
 
     with pytest.raises(RuntimeError):
-        held.get("k", fail, JOIN)
-    assert held.get("k", lambda _t: "answer", JOIN) == "answer"
+        held.get("k", fail, JOIN, operation=OPERATION)
+    assert held.get("k", lambda _t: "answer", JOIN, operation=OPERATION) == "answer"

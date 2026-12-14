@@ -496,7 +496,7 @@ class EzClassifyContext:
             check(raw, status)
             return raw
 
-        return self._held.get(key, read, self._timeout)
+        return self._held.get(key, read, self._timeout, operation=op or "describe")
 
     def _resource_version(self) -> str:
         """The concrete version a scheme resource is read at.
@@ -657,7 +657,11 @@ class EzClassifyContext:
         # The cache keeps only an answer that decoded, so a malformed one
         # raises for this caller and the next one asks the server again.
         held = self._response_cache.get(
-            key, self._cache_ttl(op), lambda ticket: read(ticket)[0], self._timeout
+            key,
+            self._cache_ttl(op),
+            lambda ticket: read(ticket)[0],
+            self._timeout,
+            operation=op,
         )
         return model.from_dict(self._independent(held))
 

@@ -8,6 +8,8 @@ test asserts the request hit the /v1/ctx/{id}/{version}/* path.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import httpx
 import pytest
@@ -22,6 +24,7 @@ from ezclassify_rest_client import (
     GuideNotFoundError,
     InvalidInputError,
     MalformedResponseError,
+    RequestTimeoutError,
     RestClientCredentials,
     connect_context,
 )
@@ -742,6 +745,48 @@ class TestTokenDefaultedBinding:
 
 
 class TestResponseCache:
+    @respx.mock
+    def test_shared_scan_timeout_names_the_operation_without_exposing_scan_text(self):
+        text = "private-scan-text"
+        started = Event()
+        release = Event()
+
+        def scan_response(_request: httpx.Request) -> httpx.Response:
+            started.set()
+            assert release.wait(5)
+            return httpx.Response(
+                200,
+                json=_envelope(
+                    {
+                        "results": [],
+                        "unread": [],
+                        "limits": {"status": "complete", "regionsFound": 0},
+                    }
+                ),
+                headers=_HDR,
+            )
+
+        route = respx.post(_ctx_url("scheme/scan")).mock(side_effect=scan_response)
+        with (
+            EzClassifyContext(
+                _BASE, context_id=_CTX, context_version=_VER, timeout=0.05
+            ) as ctx,
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            owner = executor.submit(ctx.scheme.scan, text)
+            try:
+                assert started.wait(2)
+                with pytest.raises(RequestTimeoutError) as error:
+                    ctx.scheme.scan(text)
+                message = str(error.value)
+                assert "scheme/scan" in message
+                assert "0.05s" in message
+                assert text not in message
+            finally:
+                release.set()
+            assert owner.result(timeout=2).result.results == []
+        assert route.call_count == 1
+
     @respx.mock
     def test_repeated_process_reads_make_one_wire_request(self):
         route = respx.post(_ctx_url("scheme/process")).mock(

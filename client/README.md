@@ -149,9 +149,12 @@ as `$.result.errors[0].code`. That points at the server or something in
 between, such as a proxy. A `ValueError` is only ever about your own
 arguments.
 
-`timeout` (30 seconds by default) bounds each call from start to finish: the
-connection, the request, and the whole response body. A server that stalls or
-sends its answer a byte at a time cannot hold a call longer. Running out raises
+`timeout` (30 seconds by default) applies to each HTTP request, from waiting
+for a connection through reading the full response body. With `latest` or no
+version, `ctx.scheme.summary()` may first fetch the Context description to
+resolve the version. The description and the summary each get their own timeout.
+
+A request that runs out of time raises
 `RequestTimeoutError`, which is an `EzClassifyClientError` and a built-in
 `TimeoutError`. A timeout that is not a positive, finite number of seconds,
 `None` included, is refused when the client or Context handle is built. Host

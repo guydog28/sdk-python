@@ -37,16 +37,17 @@ Ticket = _Entry[object]
 """The pending read a load runs for, handed to it so a move can adopt it."""
 
 
-def _join(entry: _Entry[object], timeout: float) -> object:
+def _join(entry: _Entry[object], operation: str, timeout: float) -> object:
     """Wait for a shared read, no longer than one request may run.
 
     The owner's request is bounded by the same deadline and was sent before
     this caller joined, so it settles first; the bound only keeps a caller
     from waiting on a read that can never finish.
+    The cache key may contain request data, so the error names the operation.
     """
     if not entry.ready.wait(timeout):
         raise RequestTimeoutError(
-            f"A shared read of {entry.key} did not finish within {timeout:g}s"
+            f"A shared read of {operation} did not finish within {timeout:g}s"
         )
     if entry.error is not None:
         raise entry.error
@@ -72,6 +73,8 @@ class ResponseCache:
         ttl_seconds: float,
         load: Callable[[Ticket], T],
         join_timeout: float,
+        *,
+        operation: str,
     ) -> T:
         """Return one validated result for every concurrent call with this key.
 
@@ -118,7 +121,7 @@ class ResponseCache:
             return value
 
         try:
-            return cast(T, _join(entry, join_timeout))
+            return cast(T, _join(entry, operation, join_timeout))
         finally:
             if counted:
                 with self._lock:
@@ -164,7 +167,14 @@ class HeldReads:
         self._generation = 0
         self._lock = RLock()
 
-    def get(self, key: str, load: Callable[[Ticket], T], join_timeout: float) -> T:
+    def get(
+        self,
+        key: str,
+        load: Callable[[Ticket], T],
+        join_timeout: float,
+        *,
+        operation: str,
+    ) -> T:
         """Return the held answer for ``key``, reading it once when absent.
 
         A caller that joins a read in flight waits at most ``join_timeout``
@@ -183,7 +193,7 @@ class HeldReads:
 
         if not owner:
             try:
-                return cast(T, _join(entry, join_timeout))
+                return cast(T, _join(entry, operation, join_timeout))
             finally:
                 with self._lock:
                     entry.waiters -= 1

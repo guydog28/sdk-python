@@ -334,11 +334,13 @@ or one where a member the contract requires is missing, or null where null is
 not allowed. Such an answer is never cached. `ValueError` is reserved for your
 own arguments.
 
-Every call finishes within the client's `timeout`, 30 seconds unless you pass
-another. It is one deadline for the whole request: waiting for a connection,
-connecting, sending, and reading the status, headers and the entire body. A
-server that stalls or trickles its answer cannot hold a call past it. A call
-that runs out raises `RequestTimeoutError`, a subclass of both
+The client applies `timeout` (30 seconds by default) to each HTTP request.
+Waiting for a connection, connecting, sending and reading the full response
+share one deadline. With `latest` or no version, `ctx.scheme.summary()` may
+first fetch the Context description to resolve the version. The description
+and the summary each get their own timeout.
+
+A request that runs out of time raises `RequestTimeoutError`, a subclass of both
 `EzClassifyClientError` and the built-in `TimeoutError`. The timeout must be a
 positive, finite number of seconds; `None`, zero, a negative number or infinity
 raises when the client is built. Two waits are outside it: looking up the
